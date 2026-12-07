@@ -169,20 +169,25 @@ function unpackBits(data: Uint8Array): number[]{
 }
 
 function encodeTimestamps(tss: number[]): number[]{
+  // Encode relative to the first timestamp: the block already stores it as
+  // minTs, and absolute epoch-ms values (~1.7e12) overflow the codec's
+  // 32-bit bit math. Relative deltas stay small and round-trip exactly.
   if(tss.length===0) return [];
-  if(tss.length===1) return [tss[0]];
+  const base=tss[0];
+  const rel=tss.map(t=>t-base);
+  if(rel.length===1) return [0];
   const deltas:number[]=[];
-  let prev=tss[0];
-  for(let i=1;i<tss.length;i++){ deltas.push(tss[i]-prev); prev=tss[i]; }
-  const dod:number[]=[tss[0], deltas[0]];
+  let prev=rel[0];
+  for(let i=1;i<rel.length;i++){ deltas.push(rel[i]-prev); prev=rel[i]; }
+  const dod:number[]=[rel[0], deltas[0]];
   for(let i=1;i<deltas.length;i++) dod.push(deltas[i]-deltas[i-1]);
   return dod.map(v => v>=0 ? v*2 : (-v)*2-1);
 }
-function decodeTimestamps(dod: number[]): number[]{
+function decodeTimestamps(dod: number[], base: number = 0): number[]{
   if(dod.length===0) return [];
-  if(dod.length===1) return [dod[0]];
   const unzig = dod.map(v => v%2===0 ? v/2 : -( (v+1)/2 ));
-  const tss:number[]=[unzig[0]];
+  if(unzig.length===1) return [base + unzig[0]];
+  const tss:number[]=[base + unzig[0]];
   let delta=unzig[1];
   tss.push(tss[0]+delta);
   for(let i=2;i<unzig.length;i++){ delta+=unzig[i]; tss.push(tss[tss.length-1]+delta); }
@@ -266,7 +271,7 @@ export class ShardTSDB {
       const tBits=unpackBits(b.tPacked);
       const vBits=unpackBits(b.vPacked);
       const dod=this.codec.decode(tBits);
-      const tss=decodeTimestamps(dod);
+      const tss=decodeTimestamps(dod, b.minTs);
       const vals=this.codec.decode(vBits);
       for(let i=0;i<tss.length;i++){
         if(tss[i]>=start && tss[i]<=end){ outT.push(tss[i]); outV.push(vals[i]); }
@@ -283,7 +288,7 @@ export class ShardTSDB {
       const tBits=unpackBits(b.tPacked);
       const vBits=unpackBits(b.vPacked);
       const dod=this.codec.decode(tBits);
-      const tss=decodeTimestamps(dod);
+      const tss=decodeTimestamps(dod, b.minTs);
       const vals=this.codec.decode(vBits);
       allT.push(...tss); allV.push(...vals);
     }
