@@ -1,4 +1,4 @@
-// shard-tsdb v0.2 with Blackjack V2
+// shard-tsdb v0.3.1 with Blackjack V2
 const FIB = [1,2,3,5,8,13,21,34,55,89,144,233,377,610,987,1597,2584,4181,6765,10946,17711,28657,46368,75025,121393,196418,317811,514229,832040,1346269,2178309,3524578,5702887,9227465,14930352,24157817,39088169,63245986,102334155,165580141,267914296,433494437,701408733,1134903170,1836311903];
 function encodeZeckInt(n: number){ if(n===0) return {bits:0, len:1}; let rem=n, bits=0, maxIdx=0, used=0; while(rem>0){ let idx=-1; let lo=0,hi=FIB.length-1; while(lo<=hi){ const mid=(lo+hi>>1); if(FIB[mid]<=rem){ idx=mid; lo=mid+1; } else hi=mid-1; } if(idx<0) break; while(idx>=0 && ((used>>(idx+1))&1)) idx--; while(idx>=0 && ((used>>idx)&1)) idx--; if(idx<0) break; used|=(1<<idx); bits|=(1<<idx); rem-=FIB[idx]; if(idx>maxIdx) maxIdx=idx; } return {bits, len:maxIdx+1}; }
 function encodeFibInt(n: number){ const {bits,len}=encodeZeckInt(n+1); return {bits: bits | (1<<len), len: len+1}; }
@@ -161,8 +161,10 @@ function packBits(bits: number[]): Uint8Array{
   return out;
 }
 function unpackBits(data: Uint8Array): number[]{
+  if(data.byteLength<4) throw new RangeError("truncated bit block: missing length header");
   const view=new DataView(data.buffer, data.byteOffset, data.byteLength);
   const bitLen=view.getUint32(0,true);
+  if(bitLen>(data.byteLength-4)*8) throw new RangeError("corrupt bit block: declared bits exceed payload");
   const bits:number[]=[];
   for(let i=0;i<bitLen;i++) bits.push((data[4+(i>>3)]>>(i&7))&1);
   return bits;
