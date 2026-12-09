@@ -13,7 +13,7 @@ const vals = [];
 let v = 20;
 for (let i = 0; i < 64; i++) {
   tss.push(t0 + i * 1000);
-  v += [-0.1, 0, 0, 0.1][i % 4];
+  v += [-1, 0, 0, 1][i % 4]; // integer values: tsdb stores rounded integers
   vals.push(v);
 }
 

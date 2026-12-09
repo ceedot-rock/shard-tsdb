@@ -1,7 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.BlackjackCodec = exports.BlackjackV2 = exports.ShardTSDB = void 0;
-// shard-tsdb v0.2 with Blackjack V2
+// shard-tsdb v0.3.1 with Blackjack V2
 const FIB = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1597, 2584, 4181, 6765, 10946, 17711, 28657, 46368, 75025, 121393, 196418, 317811, 514229, 832040, 1346269, 2178309, 3524578, 5702887, 9227465, 14930352, 24157817, 39088169, 63245986, 102334155, 165580141, 267914296, 433494437, 701408733, 1134903170, 1836311903];
 function encodeZeckInt(n) { if (n === 0)
     return { bits: 0, len: 1 }; let rem = n, bits = 0, maxIdx = 0, used = 0; while (rem > 0) {
@@ -284,36 +284,45 @@ function packBits(bits) {
     return out;
 }
 function unpackBits(data) {
+    if (data.byteLength < 4)
+        throw new RangeError("truncated bit block: missing length header");
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
     const bitLen = view.getUint32(0, true);
+    if (bitLen > (data.byteLength - 4) * 8)
+        throw new RangeError("corrupt bit block: declared bits exceed payload");
     const bits = [];
     for (let i = 0; i < bitLen; i++)
         bits.push((data[4 + (i >> 3)] >> (i & 7)) & 1);
     return bits;
 }
 function encodeTimestamps(tss) {
+    // Encode relative to the first timestamp: the block already stores it as
+    // minTs, and absolute epoch-ms values (~1.7e12) overflow the codec's
+    // 32-bit bit math. Relative deltas stay small and round-trip exactly.
     if (tss.length === 0)
         return [];
-    if (tss.length === 1)
-        return [tss[0]];
+    const base = tss[0];
+    const rel = tss.map(t => t - base);
+    if (rel.length === 1)
+        return [0];
     const deltas = [];
-    let prev = tss[0];
-    for (let i = 1; i < tss.length; i++) {
-        deltas.push(tss[i] - prev);
-        prev = tss[i];
+    let prev = rel[0];
+    for (let i = 1; i < rel.length; i++) {
+        deltas.push(rel[i] - prev);
+        prev = rel[i];
     }
-    const dod = [tss[0], deltas[0]];
+    const dod = [rel[0], deltas[0]];
     for (let i = 1; i < deltas.length; i++)
         dod.push(deltas[i] - deltas[i - 1]);
     return dod.map(v => v >= 0 ? v * 2 : (-v) * 2 - 1);
 }
-function decodeTimestamps(dod) {
+function decodeTimestamps(dod, base = 0) {
     if (dod.length === 0)
         return [];
-    if (dod.length === 1)
-        return [dod[0]];
     const unzig = dod.map(v => v % 2 === 0 ? v / 2 : -((v + 1) / 2));
-    const tss = [unzig[0]];
+    if (unzig.length === 1)
+        return [base + unzig[0]];
+    const tss = [base + unzig[0]];
     let delta = unzig[1];
     tss.push(tss[0] + delta);
     for (let i = 2; i < unzig.length; i++) {
@@ -406,7 +415,7 @@ class ShardTSDB {
             const tBits = unpackBits(b.tPacked);
             const vBits = unpackBits(b.vPacked);
             const dod = this.codec.decode(tBits);
-            const tss = decodeTimestamps(dod);
+            const tss = decodeTimestamps(dod, b.minTs);
             const vals = this.codec.decode(vBits);
             for (let i = 0; i < tss.length; i++) {
                 if (tss[i] >= start && tss[i] <= end) {
@@ -427,7 +436,7 @@ class ShardTSDB {
             const tBits = unpackBits(b.tPacked);
             const vBits = unpackBits(b.vPacked);
             const dod = this.codec.decode(tBits);
-            const tss = decodeTimestamps(dod);
+            const tss = decodeTimestamps(dod, b.minTs);
             const vals = this.codec.decode(vBits);
             allT.push(...tss);
             allV.push(...vals);
